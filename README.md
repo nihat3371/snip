@@ -1,0 +1,51 @@
+<p align="center"><img src="docs/icon.png" width="48" alt="Snip"></p>
+
+# Snip
+
+**Press Ctrl+Q, drag over any part of the screen, paste it anywhere.**
+
+Snip is a small screenshot tool for Windows. The area you select goes straight to the clipboard. There is no file to save and no editor window to close. It lives in the tray, works with several monitors and scaled displays, and the whole app is a ~40 KB `.exe`.
+
+![Snip selecting part of the screen](docs/shot.png)
+
+## How it works
+
+- `Ctrl+Q` freezes and dims the screen.
+- Drag to select. The size in pixels shows under the selection while you drag.
+- Let go and the image is on the clipboard. A small note with a thumbnail confirms it, then fades out.
+- `Esc` or a right click cancels.
+
+## Why not Win+Shift+S?
+
+It does the same job. Snip is a bit quicker: one hand stays on the left side of the keyboard, there is no mode toolbar to pick from, and no Snipping Tool notification shows up afterwards. If Win+Shift+S already works for you, you don't need this.
+
+## Notes
+
+- While Snip runs, Ctrl+Q belongs to it in every app. Apps that use Ctrl+Q to quit won't receive it.
+- Tray icon: left click to snip, right click for *Start with Windows* and *Quit*.
+- The UI is English or Turkish, following Windows.
+
+## Download
+
+1. Grab `Snip.exe` from the [latest release](../../releases/latest) and put it anywhere.
+2. Run it. Optional: right click the tray icon and tick *Start with Windows*.
+
+> Windows SmartScreen may warn about an unknown publisher (the exe isn't code-signed). Click *More info -> Run anyway*, or build it yourself (below).
+
+## Build from source
+
+No SDK needed; the C# compiler that ships with Windows is enough:
+
+```powershell
+git clone https://github.com/nihat3371/snip
+cd snip
+.\build.ps1
+```
+
+## Family
+
+Small, fast, calm Windows tools: [Mote](https://github.com/nihat3371/mote) (Markdown reader) · [Glint](https://github.com/nihat3371/glint) (ask Claude about your screen) · [Prism](https://github.com/nihat3371/prism) (batch image converter) · Snip.
+
+## License
+
+[MIT](LICENSE)
