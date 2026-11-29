@@ -4,7 +4,7 @@
 
 **Press Ctrl+Q, drag over any part of the screen, paste it anywhere.**
 
-Snip is a small screenshot tool for Windows. The area you select goes straight to the clipboard. There is no file to save and no editor window to close. It lives in the tray, works with several monitors and scaled displays, and the whole app is a ~40 KB `.exe`.
+Snip is a small screenshot tool for Windows. The area you select goes straight to the clipboard. There is no file to save and no editor window to close. It also keeps your last 10 copies one click away. It lives in the tray, works with several monitors and scaled displays, and the whole app is a ~50 KB `.exe`.
 
 ![Snip selecting part of the screen](docs/shot.png)
 
@@ -15,9 +15,17 @@ Snip is a small screenshot tool for Windows. The area you select goes straight t
 - Let go and the image is on the clipboard. A small note with a thumbnail confirms it, then fades out.
 - `Esc` or a right click cancels.
 
-## Why not Win+Shift+S?
+## Clipboard drawer
 
-It does the same job. Snip is a bit quicker: one hand stays on the left side of the keyboard, there is no mode toolbar to pick from, and no Snipping Tool notification shows up afterwards. If Win+Shift+S already works for you, you don't need this.
+The same `Ctrl+Q` also slides up a drawer above the tray clock with the last 10 things you copied, text or images. Click one, or press its number key (`1` to `0`), and it goes back on the clipboard.
+
+![Clipboard drawer](docs/drawer.png)
+
+The history lives in memory only. Nothing is written to disk, and it is gone when Snip quits.
+
+## Why not Win+Shift+S and Win+V?
+
+They do the same jobs. Snip puts both behind one shortcut and is a bit quicker: one hand stays on the left side of the keyboard, there is no mode toolbar to pick from, and no Snipping Tool notification shows up afterwards. If the Windows shortcuts already work for you, you don't need this.
 
 ## Notes
 
