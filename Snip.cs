@@ -102,7 +102,19 @@ class Clip
 {
     public string Text;
     public Bitmap Image, Thumb;
+    public long Hash;
     public DateTime At = DateTime.Now;
+
+    public static long HashOf(Bitmap b)
+    {
+        BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        int[] px = new int[b.Width * b.Height];
+        for (int y = 0; y < b.Height; y++) Marshal.Copy(d.Scan0 + y * d.Stride, px, y * b.Width, b.Width);
+        b.UnlockBits(d);
+        long h = unchecked((long)14695981039346656037UL) ^ b.Width ^ ((long)b.Height << 32);
+        foreach (int p in px) h = unchecked((h ^ p) * 1099511628211L);
+        return h;
+    }
 }
 
 // Last 10 clipboard items, kept in memory only.
@@ -111,21 +123,35 @@ static class History
     public const int Max = 10;
     public static readonly List<Clip> Items = new List<Clip>();
     static uint ownSeq;
+    static Timer settle;
+
+    // One copy often fires several WM_CLIPBOARDUPDATEs (set, then flush). Read once, after they settle.
+    public static void Changed()
+    {
+        if (settle == null)
+        {
+            settle = new Timer();
+            settle.Interval = 120;
+            settle.Tick += delegate { settle.Stop(); Capture(); };
+        }
+        settle.Stop();
+        settle.Start();
+    }
 
     public static void Capture()
     {
         if (N.GetClipboardSequenceNumber() == ownSeq) return; // our own re-copy
         try
         {
-            if (Clipboard.ContainsImage())
-            {
-                using (Image i = Clipboard.GetImage())
-                    if (i != null) Add(new Clip { Image = new Bitmap(i) });
-            }
-            else if (Clipboard.ContainsText())
+            if (Clipboard.ContainsText()) // Excel, Word and browsers add a picture next to the text
             {
                 string t = Clipboard.GetText();
                 if (t.Trim().Length > 0) Add(new Clip { Text = t });
+            }
+            else if (Clipboard.ContainsImage())
+            {
+                using (Image i = Clipboard.GetImage())
+                    if (i != null) Add(new Clip { Image = new Bitmap(i) });
             }
         }
         catch (ExternalException) { }
@@ -133,7 +159,13 @@ static class History
 
     public static void Add(Clip c)
     {
-        if (c.Image != null) c.Thumb = Ui.Fit(c.Image, Ui.Px(52), Ui.Px(36));
+        if (c.Image != null)
+        {
+            c.Hash = Clip.HashOf(c.Image);
+            Clip same = Items.Find(x => x.Image != null && x.Hash == c.Hash);
+            if (same != null) { Items.Remove(same); same.At = DateTime.Now; c.Image.Dispose(); c = same; }
+            else c.Thumb = Ui.Fit(c.Image, Ui.Px(56), Ui.Px(40));
+        }
         else Items.RemoveAll(x => x.Text == c.Text);
         Items.Insert(0, c);
         while (Items.Count > Max)
@@ -168,7 +200,7 @@ class Overlay : Form
     public static Overlay Current;
     readonly Bitmap shot, dim;
     readonly Rectangle primary, work;
-    readonly Font hintFont = Ui.Font(15), badgeFont = Ui.Font(13), rowFont = Ui.Font(14), subFont = Ui.Font(12);
+    readonly Font hintFont = Ui.Font(15), badgeFont = Ui.Font(13), rowFont = Ui.Font(16), subFont = Ui.Font(13), headFont = new Font("Segoe UI Semibold", Ui.Px(15), GraphicsUnit.Pixel);
     readonly Timer anim = new Timer();
     readonly Stopwatch clock = new Stopwatch();
     Point start;
@@ -251,8 +283,10 @@ class Overlay : Form
 
     // ---- clipboard drawer, above the tray clock ----
 
-    int RowH { get { return Ui.Px(52); } }
-    int Head { get { return Ui.Px(36); } }
+    int RowH { get { return Ui.Px(62); } }
+    int Head { get { return Ui.Px(46); } }
+    static readonly Color PanelBg = Color.FromArgb(30, 31, 36), PanelLine = Color.FromArgb(44, 46, 54),
+        PanelEdge = Color.FromArgb(66, 69, 80), PanelSub = Color.FromArgb(176, 179, 190), PanelHover = Color.FromArgb(46, 48, 57);
 
     int Rows()
     {
@@ -264,7 +298,7 @@ class Overlay : Form
 
     Rectangle PanelRect()
     {
-        int w = Ui.Px(340), h = Head + Rows() * RowH + Ui.Px(8);
+        int w = Ui.Px(400), h = Head + Rows() * RowH + Ui.Px(8);
         Rectangle r = new Rectangle(work.Right - w - Ui.Px(12), work.Bottom - h - Ui.Px(12), w, h);
         float e = 1 - (float)Math.Pow(1 - Anim, 3);
         r.Offset(0, (int)((1 - e) * (h + Ui.Px(12))));
@@ -275,7 +309,7 @@ class Overlay : Form
     {
         Rectangle r = PanelRect();
         int h = Head + Rows() * RowH + Ui.Px(8);
-        return Rectangle.FromLTRB(r.Left - 2, work.Bottom - h - Ui.Px(14), r.Right + 2, work.Bottom);
+        return Rectangle.FromLTRB(r.Left - Ui.Px(12), work.Bottom - h - Ui.Px(24), r.Right + Ui.Px(12), work.Bottom);
     }
 
     public Rectangle ItemRect(int i)
@@ -296,49 +330,57 @@ class Overlay : Form
         GraphicsState state = g.Save();
         g.SetClip(Rectangle.FromLTRB(0, 0, Width, work.Bottom), CombineMode.Intersect);
         Ui.Smooth(g);
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; // the overlay is opaque, so ClearType is safe
         Rectangle p = PanelRect();
-        Ui.FillRound(g, p, Ui.Px(14), Ui.Pill);
+        for (int s = 3; s >= 1; s--) // soft shadow so the panel lifts off the dimmed screen
+            Ui.FillRound(g, Rectangle.Inflate(p, Ui.Px(s * 3), Ui.Px(s * 3)), Ui.Px(14 + s * 3), Color.FromArgb(28, 0, 0, 0));
+        Ui.FillRound(g, p, Ui.Px(14), PanelBg);
         using (GraphicsPath path = Ui.Round(p, Ui.Px(14)))
-        using (Pen e = new Pen(Ui.Edge)) g.DrawPath(e, path);
-        using (SolidBrush muted = new SolidBrush(Ui.Muted))
+        using (Pen e = new Pen(PanelEdge)) g.DrawPath(e, path);
+        using (SolidBrush sub = new SolidBrush(PanelSub))
         using (SolidBrush text = new SolidBrush(Ui.Text))
+        using (SolidBrush key = new SolidBrush(PanelLine))
+        using (Pen line = new Pen(PanelLine))
         using (StringFormat one = new StringFormat(Ui.Typo))
+        using (StringFormat mid = new StringFormat(Ui.Typo))
         {
             one.FormatFlags |= StringFormatFlags.NoWrap;
             one.Trimming = StringTrimming.EllipsisCharacter;
-            g.DrawString(Ui.T("Clipboard", "Pano"), subFont, muted, p.X + Ui.Px(14), p.Y + Ui.Px(13), Ui.Typo);
+            mid.Alignment = mid.LineAlignment = StringAlignment.Center;
+            g.DrawString(Ui.T("Clipboard", "Pano"), headFont, text, p.X + Ui.Px(16), p.Y + Ui.Px(15), Ui.Typo);
+            string hint = Ui.T("click or press 1-0", "tıkla ya da 1-0");
+            g.DrawString(hint, subFont, sub, p.Right - Ui.Px(16) - Ui.Measure(hint, subFont).Width, p.Y + Ui.Px(17), Ui.Typo);
             if (History.Items.Count == 0)
                 g.DrawString(Ui.T("Things you copy show up here", "Kopyaladıkların burada görünür"),
-                    rowFont, muted, p.X + Ui.Px(14), p.Y + Head + Ui.Px(14), Ui.Typo);
+                    rowFont, sub, p.X + Ui.Px(16), p.Y + Head + Ui.Px(18), Ui.Typo);
             for (int i = 0; i < ItemCount; i++)
             {
                 Clip c = History.Items[i];
                 Rectangle r = ItemRect(i);
-                if (i == hover) Ui.FillRound(g, r, Ui.Px(8), Color.FromArgb(38, 40, 47));
-                Rectangle tb = new Rectangle(r.X + Ui.Px(8), r.Y + (r.Height - Ui.Px(36)) / 2, Ui.Px(52), Ui.Px(36));
-                string title, sub;
+                if (i == hover) Ui.FillRound(g, r, Ui.Px(10), PanelHover);
+                else if (i > 0 && i - 1 != hover) g.DrawLine(line, r.X + Ui.Px(10), r.Y - 1, r.Right - Ui.Px(10), r.Y - 1);
+                Rectangle tb = new Rectangle(r.X + Ui.Px(10), r.Y + (r.Height - Ui.Px(40)) / 2, Ui.Px(56), Ui.Px(40));
+                string title, info;
                 if (c.Thumb != null)
                 {
                     g.DrawImage(c.Thumb, tb.X + (tb.Width - c.Thumb.Width) / 2, tb.Y + (tb.Height - c.Thumb.Height) / 2, c.Thumb.Width, c.Thumb.Height);
                     title = Ui.T("Image", "Görsel");
-                    sub = c.Image.Width + " × " + c.Image.Height;
+                    info = c.Image.Width + " × " + c.Image.Height;
                 }
                 else
                 {
-                    Ui.FillRound(g, tb, Ui.Px(6), Color.FromArgb(34, 36, 42));
-                    using (StringFormat mid = new StringFormat(Ui.Typo))
-                    {
-                        mid.Alignment = mid.LineAlignment = StringAlignment.Center;
-                        g.DrawString("Aa", rowFont, muted, tb, mid);
-                    }
+                    Ui.FillRound(g, tb, Ui.Px(8), PanelLine);
+                    g.DrawString("Aa", rowFont, sub, tb, mid);
                     title = Ui.OneLine(c.Text, 120);
-                    sub = c.Text.Length + Ui.T(" chars", " karakter");
+                    info = c.Text.Length + Ui.T(" chars", " karakter");
                 }
-                float tx = tb.Right + Ui.Px(10), tw = r.Right - Ui.Px(28) - tx;
-                float ty = r.Y + (r.Height - Ui.Px(36)) / 2f;
-                g.DrawString(title, rowFont, text, new RectangleF(tx, ty, tw, Ui.Px(20)), one);
-                g.DrawString(sub + "  ·  " + History.Ago(c.At), subFont, muted, new RectangleF(tx, ty + Ui.Px(20), tw, Ui.Px(18)), one);
-                g.DrawString(((i + 1) % 10).ToString(), subFont, muted, r.Right - Ui.Px(18), r.Y + (r.Height - Ui.Px(14)) / 2f, Ui.Typo);
+                Rectangle kc = new Rectangle(r.Right - Ui.Px(34), r.Y + (r.Height - Ui.Px(24)) / 2, Ui.Px(24), Ui.Px(24));
+                Ui.FillRound(g, kc, Ui.Px(6), i == hover ? PanelEdge : PanelLine);
+                g.DrawString(((i + 1) % 10).ToString(), subFont, text, kc, mid);
+                float tx = tb.Right + Ui.Px(12), tw = kc.Left - Ui.Px(10) - tx;
+                float ty = r.Y + (r.Height - Ui.Px(42)) / 2f;
+                g.DrawString(title, rowFont, text, new RectangleF(tx, ty, tw, Ui.Px(23)), one);
+                g.DrawString(info + "  ·  " + History.Ago(c.At), subFont, sub, new RectangleF(tx, ty + Ui.Px(24), tw, Ui.Px(19)), one);
             }
         }
         g.Restore(state);
@@ -495,6 +537,7 @@ class Overlay : Form
         anim.Dispose();
         rowFont.Dispose();
         subFont.Dispose();
+        headFont.Dispose();
         shot.Dispose();
         dim.Dispose();
         hintFont.Dispose();
@@ -619,6 +662,21 @@ class Toast : Form
     }
 }
 
+class Listener : NativeWindow
+{
+    public Listener()
+    {
+        CreateHandle(new CreateParams());
+        N.AddClipboardFormatListener(Handle);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x31D) History.Changed(); // WM_CLIPBOARDUPDATE
+        base.WndProc(ref m);
+    }
+}
+
 class Host : NativeWindow
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -675,7 +733,7 @@ class Host : NativeWindow
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x312) Overlay.Open(); // WM_HOTKEY
-        else if (m.Msg == 0x31D) History.Capture(); // WM_CLIPBOARDUPDATE
+        else if (m.Msg == 0x31D) History.Changed(); // WM_CLIPBOARDUPDATE
         base.WndProc(ref m);
     }
 }
@@ -718,10 +776,51 @@ static class Program
         return b;
     }
 
+    static void Pump(int ms)
+    {
+        Stopwatch w = Stopwatch.StartNew();
+        while (w.ElapsedMilliseconds < ms) { Application.DoEvents(); System.Threading.Thread.Sleep(5); }
+    }
+
+    // The real path: a clipboard listener window, copies made the way Snip and other apps make them.
+    static bool ListenerTest()
+    {
+        History.Items.Clear();
+        Listener l = new Listener();
+        using (Bitmap b = new Bitmap(120, 80))
+        {
+            using (Graphics g = Graphics.FromImage(b)) g.Clear(Color.Teal);
+            Ui.Copy(b);
+        }
+        Pump(400);
+        int afterImage = History.Items.Count;
+        Clipboard.SetText("listener text");
+        Pump(400);
+        int afterText = History.Items.Count;
+        DataObject office = new DataObject(); // like Excel: text and a picture of it
+        office.SetText("cell A1");
+        using (Bitmap b = new Bitmap(60, 20)) { office.SetImage(b); Ui.Copy(office); }
+        Pump(400);
+        int afterOffice = History.Items.Count;
+        bool ok = afterImage == 1 && afterText == 2 && afterOffice == 3 && History.Items[0].Text == "cell A1";
+        History.Use(History.Items[1]); // re-copy from the drawer must not add a new item
+        Pump(400);
+        ok &= History.Items.Count == 3 && History.Items[0].Text == "listener text";
+        ProcessStartInfo psi = new ProcessStartInfo("clip.exe") { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true };
+        using (Process clip = Process.Start(psi)) { clip.StandardInput.Write("from another app"); clip.StandardInput.Close(); clip.WaitForExit(); }
+        Pump(400);
+        ok &= History.Items.Count == 4 && History.Items[0].Text == "from another app";
+        Console.WriteLine("listener " + (ok ? "OK" : "FAIL") + " counts " + afterImage + "/" + afterText + "/" + afterOffice + "/" + History.Items.Count);
+        l.DestroyHandle();
+        History.Items.Clear();
+        return ok;
+    }
+
     // Drives the overlay and toast fully transparent, so nothing shows on screen.
     static int SelfTest()
     {
         Toast.Silent = true;
+        bool okL = ListenerTest();
         using (Bitmap b = new Bitmap(200, 100))
         {
             using (Graphics g = Graphics.FromImage(b)) g.CopyFromScreen(0, 0, 0, 0, b.Size);
@@ -761,7 +860,7 @@ static class Program
         ok3 &= Clipboard.GetText() == "hello snip" && o.IsDisposed && History.Items[0].Text == "hello snip";
         Console.WriteLine("drawer " + (ok3 ? "OK" : "FAIL " + Clipboard.GetText()));
         Toast.CloseNow();
-        return ok1 && ok2 && ok3 ? 0 : 1;
+        return okL && ok1 && ok2 && ok3 ? 0 : 1;
     }
 
     // README image drawn off screen: selection + toast, or with --drawer the clipboard drawer.
