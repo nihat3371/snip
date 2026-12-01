@@ -18,6 +18,9 @@ static class N
     [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint mods, uint vk);
     [DllImport("user32.dll")] public static extern bool AddClipboardFormatListener(IntPtr h);
     [DllImport("user32.dll")] public static extern uint GetClipboardSequenceNumber();
+    [DllImport("user32.dll")] public static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, int n);
     [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
@@ -39,7 +42,26 @@ static class Ui
     public static readonly Color Muted = Color.FromArgb(154, 156, 165);
     public static readonly Color Edge = Color.FromArgb(48, 50, 58);
     public static float Scale = 1f;
-    static bool tr { get { return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "tr"; } }
+    const string SettingsKey = @"Software\Snip";
+    static string lang;
+    public static string Forced; // --en: README images stay English whatever the setting
+    // English unless the user picked Turkish (tray menu or --lang tr); stored in HKCU\Software\Snip
+    public static string Lang
+    {
+        get
+        {
+            if (lang == null)
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(SettingsKey))
+                    lang = (k == null ? null : k.GetValue("Lang") as string) == "tr" ? "tr" : "en";
+            return lang;
+        }
+        set
+        {
+            lang = value == "tr" ? "tr" : "en";
+            using (RegistryKey k = Registry.CurrentUser.CreateSubKey(SettingsKey)) k.SetValue("Lang", lang);
+        }
+    }
+    static bool tr { get { return (Forced ?? Lang) == "tr"; } }
     static readonly Graphics measure = Graphics.FromImage(new Bitmap(1, 1));
     public static readonly StringFormat Typo = StringFormat.GenericTypographic;
 
@@ -392,7 +414,7 @@ class Overlay : Form
         Clip c = History.Items[i];
         Close();
         History.Use(c);
-        Toast.Show(c.Image, c.Image != null ? c.Image.Width + " × " + c.Image.Height : Ui.OneLine(c.Text, 40));
+        Toast.Show(c.Image, c.Image != null ? c.Image.Width + " × " + c.Image.Height : Ui.OneLine(c.Text, 40), c.Image != null);
     }
 
     void DrawSelection(Graphics g)
@@ -528,7 +550,7 @@ class Overlay : Form
         Close();
         if (result == null) return;
         Ui.Copy(result);
-        Toast.Show(result, result.Width + " × " + result.Height);
+        Toast.Show(result, result.Width + " × " + result.Height, true);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -550,36 +572,51 @@ class Toast : Form
 {
     static Toast current;
     public static bool Silent;
-    readonly Bitmap frame;
+    public static Toast Current { get { return current; } }
+    readonly Bitmap frame, source;
+    readonly bool editable; // an image snip: clicking the toast opens the markup window
     readonly Timer timer = new Timer();
     readonly Stopwatch clock = new Stopwatch();
     IntPtr dc, hbmp, old;
+    double t, last;
 
-    public static void Show(Bitmap img, string sub)
+    public static void Show(Bitmap img, string sub, bool editable)
     {
         CloseNow();
-        current = new Toast(img, sub);
+        current = new Toast(img, sub, editable);
         current.Show();
     }
 
     public static void CloseNow() { if (current != null) current.Close(); }
 
-    Toast(Bitmap img, string sub)
+    Toast(Bitmap img, string sub, bool editable)
     {
+        this.editable = editable && img != null;
+        source = img;
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        frame = Render(img, sub);
+        if (this.editable) Cursor = Cursors.Hand;
+        frame = Render(img, sub, this.editable ? Ui.T("Click to mark up", "Tıkla, işaretle") : null);
         Rectangle a = Screen.PrimaryScreen.WorkingArea;
         Bounds = new Rectangle(a.X + (a.Width - frame.Width) / 2, a.Bottom - frame.Height - Ui.Px(48), frame.Width, frame.Height);
         timer.Interval = 15;
         timer.Tick += delegate { Tick(); };
     }
 
-    // layered + tool window + topmost + no activate + click-through
+    // layered + tool window + topmost + no activate; click-through unless it can be clicked to edit
     protected override CreateParams CreateParams
     {
-        get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x80 | 0x8 | 0x8000000 | 0x20; return cp; }
+        get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x80 | 0x8 | 0x8000000 | (editable ? 0 : 0x20); return cp; }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (!editable || e.Button != MouseButtons.Left) return;
+        Bitmap img = source;
+        Close();
+        Editor.Open(img);
     }
     protected override bool ShowWithoutActivation { get { return true; } }
 
@@ -606,16 +643,21 @@ class Toast : Form
 
     void Tick()
     {
-        double ms = clock.Elapsed.TotalMilliseconds;
-        if (ms < 120) Push((int)(250 * ms / 120));
-        else if (ms < 1500) Push(250);
-        else if (ms < 1750) Push((int)(250 * (1750 - ms) / 250));
+        double now = clock.Elapsed.TotalMilliseconds;
+        t += now - last;
+        last = now;
+        if (editable && t > 120 && Bounds.Contains(Cursor.Position)) t = 120; // stay while hovered
+        double hold = editable ? 3500 : 1500;
+        if (t < 120) Push((int)(250 * t / 120));
+        else if (t < hold) Push(250);
+        else if (t < hold + 250) Push((int)(250 * (hold + 250 - t) / 250));
         else Close();
     }
 
-    // img may be null (text item): then there is no thumbnail column
-    public static Bitmap Render(Bitmap img, string b)
+    // img may be null (text item): then there is no thumbnail column. hint (accent) follows the sub line.
+    public static Bitmap Render(Bitmap img, string b, string hint)
     {
+        string sep = hint == null ? "" : "  ·  ";
         int pad = Ui.Px(12), th = Ui.Px(44), maxw = Ui.Px(72);
         int tw = 0, tht = 0, col = -pad;
         if (img != null)
@@ -629,7 +671,7 @@ class Toast : Form
         using (Font f1 = Ui.Font(15))
         using (Font f2 = Ui.Font(12))
         {
-            SizeF ma = Ui.Measure(a, f1), mb = Ui.Measure(b, f2);
+            SizeF ma = Ui.Measure(a, f1), mb = Ui.Measure(b + sep + hint, f2);
             int W = pad * 3 + col + (int)Math.Ceiling(Math.Max(ma.Width, mb.Width)) + Ui.Px(6);
             int H = pad * 2 + th;
             Bitmap bmp = new Bitmap(W, H, PixelFormat.Format32bppArgb);
@@ -644,7 +686,10 @@ class Toast : Form
                 if (img != null) g.DrawImage(img, new Rectangle(pad + (col - tw) / 2, (H - tht) / 2, tw, tht));
                 float tx = pad * 2 + col, gap = Ui.Px(2), ty = (H - (ma.Height + gap + mb.Height)) / 2f;
                 using (SolidBrush t1 = new SolidBrush(Ui.Text)) g.DrawString(a, f1, t1, tx, ty, Ui.Typo);
-                using (SolidBrush t2 = new SolidBrush(Ui.Muted)) g.DrawString(b, f2, t2, tx, ty + ma.Height + gap, Ui.Typo);
+                using (SolidBrush t2 = new SolidBrush(Ui.Muted)) g.DrawString(b + sep, f2, t2, tx, ty + ma.Height + gap, Ui.Typo);
+                if (hint != null)
+                    using (SolidBrush t3 = new SolidBrush(Ui.Accent))
+                        g.DrawString(hint, f2, t3, tx + Ui.Measure(b + sep, f2).Width, ty + ma.Height + gap, Ui.Typo);
             }
             return bmp;
         }
@@ -658,6 +703,293 @@ class Toast : Form
         N.DeleteDC(dc);
         frame.Dispose();
         if (current == this) current = null;
+        base.OnFormClosed(e);
+    }
+}
+
+// Mark up a snip in red: box, arrow or freehand pen. Enter copies the marked image.
+class Editor : Form
+{
+    public enum Tool { Box, Arrow, Pen }
+    class Mark { public Tool Kind; public List<PointF> Pts = new List<PointF>(); }
+    public static Editor Current;
+    public static bool Silent;
+    static readonly Color Red = Color.FromArgb(235, 59, 59);
+    static readonly Color Bg = Color.FromArgb(30, 31, 36), Btn = Color.FromArgb(44, 46, 54), BtnHot = Color.FromArgb(60, 63, 74);
+    readonly Bitmap img;
+    readonly List<Mark> marks = new List<Mark>();
+    readonly Font font = Ui.Font(14), small = Ui.Font(12);
+    readonly float k; // screen px per image px
+    public readonly Rectangle View;
+    public readonly Rectangle[] Buttons = new Rectangle[6]; // box, arrow, pen, undo, copy, close
+    Mark live;
+    Tool tool = Tool.Box;
+    int hot = -1;
+
+    public static void Open(Bitmap img)
+    {
+        if (Current != null) Current.Close();
+        Current = new Editor(img);
+        Current.Show();
+        Current.Activate();
+    }
+
+    static string Label(int i)
+    {
+        switch (i)
+        {
+            case 0: return Ui.T("Box", "Kutu");
+            case 1: return Ui.T("Arrow", "Ok");
+            case 2: return Ui.T("Pen", "Kalem");
+            case 3: return Ui.T("Undo", "Geri al");
+            case 4: return Ui.T("Copy", "Kopyala");
+            default: return "×";
+        }
+    }
+
+    public Editor(Bitmap source)
+    {
+        img = new Bitmap(source);
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        KeyPreview = true;
+        Text = "Snip";
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
+        if (Silent) { Opacity = 0; ShowInTaskbar = false; }
+
+        int pad = Ui.Px(12), bar = Ui.Px(56), h = Ui.Px(34), y = (bar - h) / 2 + Ui.Px(2), x = pad;
+        for (int i = 0; i < 4; i++)
+        {
+            int w = (int)Ui.Measure(Label(i), font).Width + Ui.Px(i < 3 ? 44 : 26);
+            Buttons[i] = new Rectangle(x, y, w, h);
+            x += w + Ui.Px(i == 2 ? 14 : 6);
+        }
+        int cw = (int)(Ui.Measure(Label(4), font).Width + Ui.Measure("Enter", small).Width) + Ui.Px(36);
+        int minW = x + Ui.Px(16) + cw + Ui.Px(6) + h + pad;
+        Rectangle wa = Screen.FromPoint(Cursor.Position).WorkingArea;
+        k = Math.Min(1f, Math.Min((wa.Width * 0.85f - pad * 2) / img.Width, (wa.Height * 0.85f - bar - pad) / img.Height));
+        int vw = Math.Max(1, (int)(img.Width * k)), vh = Math.Max(1, (int)(img.Height * k));
+        int W = Math.Max(vw + pad * 2, minW), H = bar + vh + pad;
+        View = new Rectangle((W - vw) / 2, bar, vw, vh);
+        Buttons[5] = new Rectangle(W - pad - h, y, h, h);
+        Buttons[4] = new Rectangle(Buttons[5].X - Ui.Px(6) - cw, y, cw, h);
+        Bounds = new Rectangle(wa.X + (wa.Width - W) / 2, wa.Y + (wa.Height - H) / 2, W, H);
+    }
+
+    float Stroke { get { return Math.Max(2f, Ui.Px(4) / k); } } // ~4 px on screen, in image pixels
+
+    public void Add(Tool kind, params PointF[] pts)
+    {
+        Mark m = new Mark { Kind = kind };
+        m.Pts.AddRange(pts);
+        marks.Add(m);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e) { }
+    protected override void OnPaint(PaintEventArgs e) { Draw(e.Graphics); }
+
+    public void Draw(Graphics g)
+    {
+        g.Clear(Bg);
+        Ui.Smooth(g);
+        g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+        for (int i = 0; i < Buttons.Length; i++) DrawButton(g, i);
+        g.InterpolationMode = k < 1 ? InterpolationMode.HighQualityBicubic : InterpolationMode.NearestNeighbor;
+        g.DrawImage(img, View, new Rectangle(0, 0, img.Width, img.Height), GraphicsUnit.Pixel);
+        g.SmoothingMode = SmoothingMode.None;
+        using (Pen edge = new Pen(Ui.Edge))
+        {
+            g.DrawRectangle(edge, View.X - 1, View.Y - 1, View.Width + 1, View.Height + 1);
+            g.DrawRectangle(edge, 0, 0, Width - 1, Height - 1);
+        }
+        GraphicsState s = g.Save();
+        g.SetClip(View);
+        g.TranslateTransform(View.X, View.Y);
+        g.ScaleTransform(k, k);
+        Ui.Smooth(g);
+        foreach (Mark m in marks) DrawMark(g, m, Stroke);
+        if (live != null) DrawMark(g, live, Stroke);
+        g.Restore(s);
+    }
+
+    void DrawButton(Graphics g, int i)
+    {
+        Rectangle r = Buttons[i];
+        bool sel = i < 3 && (int)tool == i, primary = i == 4;
+        Color fill = primary ? (hot == i ? Color.FromArgb(150, 163, 255) : Ui.Accent) : (sel || hot == i) ? BtnHot : i == 5 ? Bg : Btn;
+        Ui.FillRound(g, r, Ui.Px(8), fill);
+        Color fg = primary ? Color.FromArgb(18, 20, 28) : Ui.Text;
+        string label = Label(i);
+        SizeF m = Ui.Measure(label, font);
+        float tx = r.X + Ui.Px(13), ty = r.Y + (r.Height - m.Height) / 2f;
+        if (i < 3)
+        {
+            DrawIcon(g, i, new RectangleF(r.X + Ui.Px(12), r.Y + (r.Height - Ui.Px(14)) / 2f, Ui.Px(14), Ui.Px(14)), sel ? Red : Ui.Muted);
+            tx = r.X + Ui.Px(34);
+        }
+        if (i == 5) tx = r.X + (r.Width - m.Width) / 2f;
+        using (SolidBrush b = new SolidBrush(fg)) g.DrawString(label, font, b, tx, ty, Ui.Typo);
+        if (primary)
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(150, 18, 20, 28)))
+                g.DrawString("Enter", small, b, r.Right - Ui.Px(12) - Ui.Measure("Enter", small).Width,
+                    r.Y + (r.Height - Ui.Measure("Enter", small).Height) / 2f, Ui.Typo);
+    }
+
+    static void DrawIcon(Graphics g, int i, RectangleF r, Color c)
+    {
+        using (Pen p = new Pen(c, Ui.Px(2)))
+        {
+            p.StartCap = p.EndCap = LineCap.Round;
+            p.LineJoin = LineJoin.Round;
+            if (i == 0) using (GraphicsPath path = Ui.Round(r, Ui.Px(3))) g.DrawPath(p, path);
+            else if (i == 1)
+                using (AdjustableArrowCap cap = new AdjustableArrowCap(2.4f, 2.4f, true))
+                {
+                    p.CustomEndCap = cap;
+                    g.DrawLine(p, r.Left + 1, r.Bottom - 1, r.Right - 2, r.Top + 2);
+                }
+            else g.DrawBezier(p, r.Left, r.Bottom - 2, r.Left + r.Width * 0.35f, r.Top - 3, r.Left + r.Width * 0.6f, r.Bottom + 3, r.Right, r.Top + 2);
+        }
+    }
+
+    static void DrawMark(Graphics g, Mark m, float w)
+    {
+        if (m.Pts.Count < 2) return;
+        PointF a = m.Pts[0], b = m.Pts[m.Pts.Count - 1];
+        using (Pen p = new Pen(Red, w))
+        {
+            p.StartCap = p.EndCap = LineCap.Round;
+            p.LineJoin = LineJoin.Round;
+            if (m.Kind == Tool.Box)
+            {
+                RectangleF r = RectangleF.FromLTRB(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
+                if (r.Width < 1 || r.Height < 1) return;
+                using (GraphicsPath path = Ui.Round(r, Math.Max(0.5f, Math.Min(w * 1.5f, Math.Min(r.Width, r.Height) / 2))))
+                    g.DrawPath(p, path);
+            }
+            else if (m.Kind == Tool.Arrow)
+                using (AdjustableArrowCap cap = new AdjustableArrowCap(3.2f, 3.6f, true))
+                {
+                    p.CustomEndCap = cap;
+                    g.DrawLine(p, a, b);
+                }
+            else g.DrawLines(p, m.Pts.ToArray());
+        }
+    }
+
+    PointF ToImg(Point p)
+    {
+        return new PointF(Math.Max(0, Math.Min(img.Width, (p.X - View.X) / k)), Math.Max(0, Math.Min(img.Height, (p.Y - View.Y) / k)));
+    }
+
+    int HitButton(Point p)
+    {
+        for (int i = 0; i < Buttons.Length; i++) if (Buttons[i].Contains(p)) return i;
+        return -1;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left) return;
+        int b = HitButton(e.Location);
+        if (b >= 0) { Press(b); return; }
+        if (e.Y < View.Y - Ui.Px(4)) // empty toolbar area moves the window
+        {
+            N.ReleaseCapture();
+            N.SendMessage(Handle, 0xA1, (IntPtr)2, IntPtr.Zero); // WM_NCLBUTTONDOWN, HTCAPTION
+            return;
+        }
+        live = new Mark { Kind = tool };
+        live.Pts.Add(ToImg(e.Location));
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (live != null)
+        {
+            PointF q = ToImg(e.Location), lastPt = live.Pts[live.Pts.Count - 1];
+            if (live.Kind == Tool.Pen)
+            {
+                if (Math.Abs(q.X - lastPt.X) + Math.Abs(q.Y - lastPt.Y) >= 1.5f / k) live.Pts.Add(q);
+            }
+            else if (live.Pts.Count == 1) live.Pts.Add(q);
+            else live.Pts[1] = q;
+            Invalidate(View);
+            return;
+        }
+        int h = HitButton(e.Location);
+        Cursor = h >= 0 ? Cursors.Hand : View.Contains(e.Location) ? Cursors.Cross : Cursors.Default;
+        if (h != hot) { hot = h; Invalidate(); }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        if (live == null) return;
+        PointF a = live.Pts[0], b = live.Pts[live.Pts.Count - 1];
+        if (live.Pts.Count >= 2 && Math.Abs(a.X - b.X) + Math.Abs(a.Y - b.Y) > 3 / k) marks.Add(live);
+        live = null;
+        Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (hot != -1) { hot = -1; Invalidate(); }
+    }
+
+    void Press(int b)
+    {
+        if (b < 3) tool = (Tool)b;
+        else if (b == 3) { if (marks.Count > 0) marks.RemoveAt(marks.Count - 1); }
+        else if (b == 4) { Finish(); return; }
+        else { Close(); return; }
+        Invalidate();
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        switch (keyData)
+        {
+            case Keys.Enter: Finish(); return true;
+            case Keys.Escape: Close(); return true;
+            case Keys.Control | Keys.Z: Press(3); return true;
+            case Keys.D1: case Keys.NumPad1: Press(0); return true;
+            case Keys.D2: case Keys.NumPad2: Press(1); return true;
+            case Keys.D3: case Keys.NumPad3: Press(2); return true;
+        }
+        return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    public Bitmap RenderMarked()
+    {
+        Bitmap b = new Bitmap(img.Width, img.Height, PixelFormat.Format32bppArgb);
+        using (Graphics g = Graphics.FromImage(b))
+        {
+            g.DrawImage(img, new Rectangle(0, 0, img.Width, img.Height));
+            Ui.Smooth(g);
+            foreach (Mark m in marks) DrawMark(g, m, Stroke);
+        }
+        return b;
+    }
+
+    // With no marks the plain snip is already on the clipboard, so just close.
+    public void Finish()
+    {
+        if (marks.Count == 0) { Close(); return; }
+        Bitmap result = RenderMarked();
+        Close();
+        Ui.Copy(result);
+        Toast.Show(result, result.Width + " × " + result.Height, false);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        if (Current == this) Current = null;
+        img.Dispose();
+        font.Dispose();
+        small.Dispose();
         base.OnFormClosed(e);
     }
 }
@@ -694,18 +1026,37 @@ class Host : NativeWindow
         tray = new NotifyIcon();
         tray.Icon = small[0] != IntPtr.Zero ? Icon.FromHandle(small[0]) : SystemIcons.Application;
         tray.Text = "Snip (Ctrl+Q)";
+        tray.ContextMenuStrip = BuildMenu();
+        tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Later(Overlay.Open); };
+        tray.Visible = true;
+        return true;
+    }
+
+    ContextMenuStrip BuildMenu()
+    {
         ContextMenuStrip menu = new ContextMenuStrip();
         menu.Items.Add(Ui.T("Snip", "Kes") + "\tCtrl+Q", null, delegate { Later(Overlay.Open); });
         ToolStripMenuItem auto = new ToolStripMenuItem(Ui.T("Start with Windows", "Windows ile başlat"));
         auto.Checked = AutoStart;
         auto.Click += delegate { AutoStart = !AutoStart; auto.Checked = AutoStart; };
         menu.Items.Add(auto);
+        ToolStripMenuItem language = new ToolStripMenuItem(Ui.T("Language", "Dil"));
+        foreach (string[] l in new[] { new[] { "en", "English" }, new[] { "tr", "Türkçe" } })
+        {
+            string code = l[0];
+            ToolStripMenuItem item = new ToolStripMenuItem(l[1]);
+            item.Checked = Ui.Lang == code;
+            item.Click += delegate
+            {
+                Ui.Lang = code;
+                tray.ContextMenuStrip = BuildMenu();
+            };
+            language.DropDownItems.Add(item);
+        }
+        menu.Items.Add(language);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Ui.T("Quit", "Çık"), null, delegate { tray.Visible = false; Application.Exit(); });
-        tray.ContextMenuStrip = menu;
-        tray.MouseClick += delegate(object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Later(Overlay.Open); };
-        tray.Visible = true;
-        return true;
+        return menu;
     }
 
     // let the menu fade out before the screen is captured
@@ -743,14 +1094,16 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        if (Array.IndexOf(args, "--en") >= 0) System.Threading.Thread.CurrentThread.CurrentUICulture = new CultureInfo("en-US");
+        if (Array.IndexOf(args, "--en") >= 0) Ui.Forced = "en";
+        int li = Array.IndexOf(args, "--lang");
+        if (li >= 0 && li + 1 < args.Length) Ui.Lang = args[li + 1];
         try { N.SetProcessDpiAwareness(2); } catch { N.SetProcessDPIAware(); }
         using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) Ui.Scale = g.DpiX / 96f;
         Application.EnableVisualStyles();
         if (args.Length > 0 && args[0] == "--test") return SelfTest();
         if (args.Length > 1 && args[0] == "--shot")
         {
-            Shot(args[1], args.Length > 2 && !args[2].StartsWith("--") ? args[2] : null, Array.IndexOf(args, "--drawer") >= 0);
+            Shot(args[1], args.Length > 2 && !args[2].StartsWith("--") ? args[2] : null, Array.IndexOf(args, "--drawer") >= 0, Array.IndexOf(args, "--markup") >= 0);
             return 0;
         }
 
@@ -860,14 +1213,89 @@ static class Program
         ok3 &= Clipboard.GetText() == "hello snip" && o.IsDisposed && History.Items[0].Text == "hello snip";
         Console.WriteLine("drawer " + (ok3 ? "OK" : "FAIL " + Clipboard.GetText()));
         Toast.CloseNow();
-        return okL && ok1 && ok2 && ok3 ? 0 : 1;
+        bool ok4 = MarkupTest();
+        return okL && ok1 && ok2 && ok3 && ok4 ? 0 : 1;
+    }
+
+    static IntPtr XY(int x, int y) { return (IntPtr)((y << 16) | (x & 0xFFFF)); }
+
+    static void Click(IntPtr h, Point p)
+    {
+        N.PostMessage(h, 0x201, (IntPtr)1, XY(p.X, p.Y)); // WM_LBUTTONDOWN
+        N.PostMessage(h, 0x202, IntPtr.Zero, XY(p.X, p.Y)); // WM_LBUTTONUP
+        Pump(80);
+    }
+
+    static void DragOn(IntPtr h, Point a, Point b)
+    {
+        N.PostMessage(h, 0x201, (IntPtr)1, XY(a.X, a.Y));
+        for (int i = 1; i <= 8; i++)
+            N.PostMessage(h, 0x200, (IntPtr)1, XY(a.X + (b.X - a.X) * i / 8, a.Y + (b.Y - a.Y) * i / 8)); // WM_MOUSEMOVE
+        N.PostMessage(h, 0x202, IntPtr.Zero, XY(b.X, b.Y));
+        Pump(80);
+    }
+
+    static void Key(IntPtr h, Keys k)
+    {
+        N.PostMessage(h, 0x100, (IntPtr)(int)k, IntPtr.Zero); // WM_KEYDOWN
+        N.PostMessage(h, 0x101, (IntPtr)(int)k, IntPtr.Zero);
+        Pump(80);
+    }
+
+    // Real input path: posted mouse and key messages go through the message loop like a user's would.
+    static bool MarkupTest()
+    {
+        Editor.Silent = true;
+        Bitmap white = new Bitmap(300, 200);
+        using (Graphics g = Graphics.FromImage(white)) g.Clear(Color.White);
+        Toast.Show(white, "300 × 200", true);
+        Pump(50);
+        Click(Toast.Current.Handle, new Point(20, 20));
+        Editor e = Editor.Current;
+        bool opened = e != null && Toast.Current == null;
+        if (!opened) { Console.WriteLine("markup FAIL toast click did not open the editor"); return false; }
+        IntPtr h = e.Handle;
+        Point o = e.View.Location;
+        DragOn(h, new Point(o.X + 10, o.Y + 10), new Point(o.X + 60, o.Y + 60)); // box, then undo it with the button
+        Rectangle undo = e.Buttons[3];
+        Click(h, new Point(undo.X + 5, undo.Y + 5));
+        DragOn(h, new Point(o.X + 50, o.Y + 50), new Point(o.X + 150, o.Y + 120)); // box
+        Key(h, Keys.D2); // arrow
+        DragOn(h, new Point(o.X + 200, o.Y + 150), new Point(o.X + 260, o.Y + 180));
+        Key(h, Keys.Enter);
+        Pump(300);
+        Bitmap got = Clipboard.GetImage() as Bitmap;
+        bool ok = got != null && got.Size == new Size(300, 200) && e.IsDisposed;
+        Func<int, int, bool> red = (x, y) => { Color c = got.GetPixel(x, y); return c.R > 200 && c.G < 100 && c.B < 100; };
+        if (ok) ok = red(50, 85) && red(150, 85) && !red(100, 85) && red(230, 165) && !red(20, 20) && !red(35, 35);
+        Console.WriteLine("markup " + (ok ? "OK" : "FAIL " + (got == null ? "no image" : got.Size.ToString())));
+        Toast.CloseNow();
+        return ok;
     }
 
     // README image drawn off screen: selection + toast, or with --drawer the clipboard drawer.
-    static void Shot(string outPath, string backdrop, bool drawer)
+    static void Shot(string outPath, string backdrop, bool drawer, bool markup)
     {
         Size sz = backdrop == null ? new Size(900, 600) : Image.FromFile(backdrop).Size;
         Rectangle all = new Rectangle(Point.Empty, sz);
+        if (markup)
+        {
+            Rectangle part = new Rectangle(sz.Width * 6 / 100, sz.Height * 24 / 100, sz.Width * 60 / 100, sz.Height * 26 / 100);
+            using (Bitmap full = Backdrop(sz.Width, sz.Height, backdrop))
+            using (Bitmap crop = full.Clone(part, PixelFormat.Format32bppArgb))
+            using (Editor ed = new Editor(crop))
+            {
+                float w = part.Width, h = part.Height;
+                ed.Add(Editor.Tool.Box, new PointF(w * 0.07f, h * 0.36f), new PointF(w * 0.52f, h * 0.56f));
+                ed.Add(Editor.Tool.Arrow, new PointF(w * 0.86f, h * 0.9f), new PointF(w * 0.56f, h * 0.52f));
+                using (Bitmap outB = new Bitmap(ed.Width, ed.Height))
+                {
+                    using (Graphics g = Graphics.FromImage(outB)) ed.Draw(g);
+                    outB.Save(outPath, ImageFormat.Png);
+                }
+            }
+            return;
+        }
         Overlay o = new Overlay(Backdrop(sz.Width, sz.Height, backdrop), all, all, all);
         o.Sel = new Rectangle(sz.Width * 18 / 100, sz.Height * 22 / 100, sz.Width * 56 / 100, sz.Height * 34 / 100);
         if (drawer)
@@ -894,7 +1322,7 @@ static class Program
                 o.Draw(g, all);
                 if (drawer) { outB.Save(outPath, ImageFormat.Png); return; }
                 using (Bitmap crop = Backdrop(sz.Width, sz.Height, backdrop).Clone(o.Sel, PixelFormat.Format32bppArgb))
-                using (Bitmap t = Toast.Render(crop, crop.Width + " × " + crop.Height))
+                using (Bitmap t = Toast.Render(crop, crop.Width + " × " + crop.Height, Ui.T("Click to mark up", "Tıkla, işaretle")))
                 {
                     g.CompositingMode = CompositingMode.SourceOver;
                     g.DrawImage(t, new Rectangle((sz.Width - t.Width) / 2, sz.Height - t.Height - Ui.Px(28), t.Width, t.Height));

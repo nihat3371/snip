@@ -4,7 +4,7 @@
 
 **Press Ctrl+Q, drag over any part of the screen, paste it anywhere.**
 
-Snip is a small screenshot tool for Windows. The area you select goes straight to the clipboard. There is no file to save and no editor window to close. It also keeps your last 10 copies one click away. It lives in the tray, works with several monitors and scaled displays, and the whole app is a ~50 KB `.exe`.
+Snip is a small screenshot tool for Windows. The area you select goes straight to the clipboard. There is no file to save, and the editor only opens if you ask for it. It also keeps your last 10 copies one click away. It lives in the tray, works with several monitors and scaled displays, and the whole app is a ~60 KB `.exe`.
 
 ![Snip selecting part of the screen](docs/shot.png)
 
@@ -14,6 +14,14 @@ Snip is a small screenshot tool for Windows. The area you select goes straight t
 - Drag to select. The size in pixels shows under the selection while you drag.
 - Let go and the image is on the clipboard. A small note with a thumbnail confirms it, then fades out.
 - `Esc` or a right click cancels.
+
+## Mark it up
+
+Click the "Copied" note to open the snip in a small editor and mark it in red: a box, an arrow or a freehand pen. Press `Enter` and the marked image replaces the plain one on the clipboard.
+
+![Marking up a snip](docs/markup.png)
+
+Keys: `1` box, `2` arrow, `3` pen, `Ctrl+Z` undo, `Enter` copy, `Esc` close. Snips picked from the clipboard drawer can be marked up the same way.
 
 ## Clipboard drawer
 
@@ -31,7 +39,7 @@ They do the same jobs. Snip puts both behind one shortcut and is a bit quicker: 
 
 - While Snip runs, Ctrl+Q belongs to it in every app. Apps that use Ctrl+Q to quit won't receive it.
 - Tray icon: left click to snip, right click for *Start with Windows* and *Quit*.
-- The UI is English or Turkish, following Windows.
+- The UI is in English. Turkish is under tray icon -> *Language*, or start it once with `Snip.exe --lang tr`.
 
 ## Download
 
