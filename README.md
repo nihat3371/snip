@@ -4,7 +4,7 @@
 
 **Press Ctrl+Q, drag over any part of the screen, paste it anywhere.**
 
-Snip is a small screenshot tool for Windows. The area you select goes straight to the clipboard. There is no file to save, and the editor only opens if you ask for it. It also keeps your last 10 copies one click away. It lives in the tray, works with several monitors and scaled displays, and the whole app is a ~60 KB `.exe`.
+Snip is a small screenshot tool for Windows. The area you select goes straight to the clipboard. There is no file to save, and the editor only opens if you ask for it. It also keeps your last 10 copies one click away. It lives in the tray, works with several monitors and scaled displays, and the whole app is a ~300 KB `.exe` that idles at about 2 MB of memory.
 
 ![Snip selecting part of the screen](docs/shot.png)
 
@@ -50,17 +50,19 @@ They do the same jobs. Snip puts both behind one shortcut and is a bit quicker: 
 
 ## Build from source
 
-No SDK needed; the C# compiler that ships with Windows is enough:
+Written in Rust. Install [rustup](https://rustup.rs), then:
 
 ```powershell
 git clone https://github.com/nihat3371/snip
 cd snip
-.\build.ps1
+cargo build --release
 ```
+
+The exe lands in `target\release\Snip.exe`. The older C# version is kept under the `csharp-v1.2.1` tag.
 
 ## Family
 
-Small, fast, calm Windows tools: [Mote](https://github.com/nihat3371/mote) (Markdown reader) · [Glint](https://github.com/nihat3371/glint) (ask Claude about your screen) · [Prism](https://github.com/nihat3371/prism) (batch image converter) · Snip.
+Small, fast, calm Windows tools: [Mote](https://github.com/nihat3371/mote) (Markdown reader) Â· [Glint](https://github.com/nihat3371/glint) (ask Claude about your screen) Â· [Prism](https://github.com/nihat3371/prism) (batch image converter) Â· Snip.
 
 ## License
 
