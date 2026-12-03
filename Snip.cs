@@ -21,6 +21,8 @@ static class N
     [DllImport("user32.dll")] public static extern bool ReleaseCapture();
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern bool GetKeyboardState(byte[] keys);
+    [DllImport("user32.dll")] public static extern bool SetKeyboardState(byte[] keys);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, int n);
     [DllImport("user32.dll")] public static extern IntPtr GetDC(IntPtr h);
     [DllImport("user32.dll")] public static extern int ReleaseDC(IntPtr h, IntPtr dc);
@@ -707,7 +709,7 @@ class Toast : Form
     }
 }
 
-// Mark up a snip in red: box, arrow or freehand pen. Enter copies the marked image.
+// Mark up a snip in red: box, arrow or freehand pen. Enter or Ctrl+C copies the marked image.
 class Editor : Form
 {
     public enum Tool { Box, Arrow, Pen }
@@ -952,7 +954,7 @@ class Editor : Form
     {
         switch (keyData)
         {
-            case Keys.Enter: Finish(); return true;
+            case Keys.Enter: case Keys.Control | Keys.C: Finish(); return true;
             case Keys.Escape: Close(); return true;
             case Keys.Control | Keys.Z: Press(3); return true;
             case Keys.D1: case Keys.NumPad1: Press(0); return true;
@@ -1262,7 +1264,14 @@ static class Program
         DragOn(h, new Point(o.X + 50, o.Y + 50), new Point(o.X + 150, o.Y + 120)); // box
         Key(h, Keys.D2); // arrow
         DragOn(h, new Point(o.X + 200, o.Y + 150), new Point(o.X + 260, o.Y + 180));
-        Key(h, Keys.Enter);
+        // Ctrl+C: hold Ctrl in this thread's key state only (the real keyboard is untouched).
+        byte[] ks = new byte[256];
+        N.GetKeyboardState(ks);
+        ks[(int)Keys.ControlKey] = 0x80;
+        N.SetKeyboardState(ks);
+        Key(h, Keys.C);
+        ks[(int)Keys.ControlKey] = 0;
+        N.SetKeyboardState(ks);
         Pump(300);
         Bitmap got = Clipboard.GetImage() as Bitmap;
         bool ok = got != null && got.Size == new Size(300, 200) && e.IsDisposed;

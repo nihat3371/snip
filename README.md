@@ -17,11 +17,11 @@ Snip is a small screenshot tool for Windows. The area you select goes straight t
 
 ## Mark it up
 
-Click the "Copied" note to open the snip in a small editor and mark it in red: a box, an arrow or a freehand pen. Press `Enter` and the marked image replaces the plain one on the clipboard.
+Click the "Copied" note to open the snip in a small editor and mark it in red: a box, an arrow or a freehand pen. Press `Enter` or `Ctrl+C` and the marked image replaces the plain one on the clipboard.
 
 ![Marking up a snip](docs/markup.png)
 
-Keys: `1` box, `2` arrow, `3` pen, `Ctrl+Z` undo, `Enter` copy, `Esc` close. Snips picked from the clipboard drawer can be marked up the same way.
+Keys: `1` box, `2` arrow, `3` pen, `Ctrl+Z` undo, `Enter` or `Ctrl+C` copy, `Esc` close. Snips picked from the clipboard drawer can be marked up the same way.
 
 ## Clipboard drawer
 
